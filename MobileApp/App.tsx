@@ -36,14 +36,24 @@ function App(): React.JSX.Element {
         const response = await fetch('http://100.98.71.49:8000/api/paper/portfolio');
         const json = await response.json();
 
-        if (json.success && json.data && json.data.total_value) {
-          const value = json.data.total_value.toString();
-          setPortfolioValue(value);
+        if (json.success && json.data) {
+          const totalValue = json.data.total_value?.toString() || "0.00";
+          const dailyPnl = json.data.daily_pnl?.toString() || "0.00";
+          const openPositions = json.data.open_positions_count?.toString() || "0";
+
+          setPortfolioValue(`${totalValue} (PnL: ${dailyPnl})`);
 
           // Send to watch automatically
           if (WearConnectivity) {
-            console.log(`Sending value to watch: ${value}`);
-            WearConnectivity.sendMessage('/custom_data', value, -16711681); // Cyan color
+            const payload = JSON.stringify({
+              total_value: totalValue,
+              daily_pnl: dailyPnl,
+              open_positions: openPositions
+            });
+
+            console.log(`Sending dashboard data: ${payload}`);
+            // Send as a JSON string to specific path
+            WearConnectivity.sendMessage('/dashboard_data', payload, -1);
           }
         }
       } catch (error) {

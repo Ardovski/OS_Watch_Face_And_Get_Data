@@ -39,31 +39,67 @@ class DataLayerListenerService : WearableListenerService() {
                 Log.d(TAG, "Processing path: $path")
                 
                 if (path == "/custom_data") {
+                    // ... existing custom_data handling ...
                     val dataMapItem = DataMapItem.fromDataItem(event.dataItem)
                     val customText = dataMapItem.dataMap.getString("text")
                     val color = dataMapItem.dataMap.getInt("color", -1)
                     val asset = dataMapItem.dataMap.getAsset("backgroundImage")
 
-                    Log.d(TAG, "Received: text=$customText, color=$color, hasAsset=${asset != null}")
+                    Log.d(TAG, "Received custom_data: text=$customText")
 
                     val prefs = getSharedPreferences("watch_face_prefs", Context.MODE_PRIVATE)
                     val editor = prefs.edit()
                     
                     if (customText != null) {
-                        editor.putString("custom_text", customText)
-                        Log.d(TAG, "Saved custom_text: $customText")
+                        try {
+                            // Try to parse as JSON for dashboard data if sent via this path/method
+                            val json = org.json.JSONObject(customText)
+                            val totalValue = json.optString("total_value", "0.00")
+                            val dailyPnl = json.optString("daily_pnl", "0.00")
+                            val openPositions = json.optString("open_positions", "0")
+                            
+                            editor.putString("total_value", totalValue)
+                            editor.putString("daily_pnl", dailyPnl)
+                            editor.putString("open_positions", openPositions)
+                            Log.d(TAG, "Parsed JSON: Val=$totalValue, PnL=$dailyPnl, Pos=$openPositions")
+                        } catch (e: Exception) {
+                            // Not JSON, treat as simple text
+                            editor.putString("custom_text", customText)
+                            Log.d(TAG, "Saved simple text: $customText")
+                        }
                     }
                     if (color != -1) {
                         editor.putInt("custom_color", color)
-                        Log.d(TAG, "Saved custom_color: $color")
                     }
                     
                     editor.apply()
-                    Log.d(TAG, "Preferences saved!")
 
                     if (asset != null) {
                         loadBitmapFromAsset(asset)
                     }
+                } else if (path == "/dashboard_data") {
+                     val dataMapItem = DataMapItem.fromDataItem(event.dataItem)
+                     // WearConnectivityModule sends data under "text" key
+                     val jsonStr = dataMapItem.dataMap.getString("text")
+                     Log.d(TAG, "Received dashboard_data: $jsonStr")
+                     
+                     if (jsonStr != null) {
+                         try {
+                             val json = org.json.JSONObject(jsonStr)
+                             val totalValue = json.optString("total_value", "0.00")
+                             val dailyPnl = json.optString("daily_pnl", "0.00")
+                             val openPositions = json.optString("open_positions", "0")
+                             
+                             val prefs = getSharedPreferences("watch_face_prefs", Context.MODE_PRIVATE)
+                             prefs.edit()
+                                 .putString("total_value", totalValue)
+                                 .putString("daily_pnl", dailyPnl)
+                                 .putString("open_positions", openPositions)
+                                 .apply()
+                         } catch (e: Exception) {
+                             Log.e(TAG, "Error parsing dashboard JSON", e)
+                         }
+                     }
                 }
             }
         }

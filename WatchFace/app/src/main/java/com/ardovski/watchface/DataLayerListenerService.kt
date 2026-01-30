@@ -105,6 +105,35 @@ class DataLayerListenerService : WearableListenerService() {
         }
     }
 
+    override fun onMessageReceived(messageEvent: com.google.android.gms.wearable.MessageEvent) {
+        super.onMessageReceived(messageEvent)
+        Log.d(TAG, "=== onMessageReceived: ${messageEvent.path} ===")
+        
+        val path = messageEvent.path
+        if (path == "/dashboard_data") {
+            try {
+                val jsonStr = String(messageEvent.data, java.nio.charset.StandardCharsets.UTF_8)
+                Log.d(TAG, "Received message: $jsonStr")
+                 
+                val json = org.json.JSONObject(jsonStr)
+                val totalValue = json.optString("total_value", "0.00")
+                val dailyPnl = json.optString("daily_pnl", "0.00")
+                val openPositions = json.optString("open_positions", "0")
+                 
+                val prefs = getSharedPreferences("watch_face_prefs", Context.MODE_PRIVATE)
+                prefs.edit()
+                     .putString("total_value", totalValue)
+                     .putString("daily_pnl", dailyPnl)
+                     .putString("open_positions", openPositions)
+                     .apply()
+                     
+                Log.d(TAG, "Message Parsed & Saved: Val=$totalValue")
+            } catch (e: Exception) {
+                Log.e(TAG, "Error parsing message payload", e)
+            }
+        }
+    }
+
     private fun loadBitmapFromAsset(asset: Asset) {
         CoroutineScope(Dispatchers.IO).launch {
             try {

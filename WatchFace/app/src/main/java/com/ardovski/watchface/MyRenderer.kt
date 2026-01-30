@@ -18,14 +18,20 @@ import java.io.File
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
+import androidx.wear.watchface.ComplicationSlotsManager
+import androidx.wear.watchface.complications.rendering.CanvasComplicationDrawable
+import androidx.wear.watchface.complications.rendering.ComplicationDrawable
+
 class MyRenderer(
     private val context: Context,
     surfaceHolder: SurfaceHolder,
     watchState: WatchState,
-    currentUserStyleRepository: CurrentUserStyleRepository
+    private val complicationSlotsManager: ComplicationSlotsManager,
+    private val userStyleRepo: CurrentUserStyleRepository,
+    private val canvasComplicationDrawable: ComplicationDrawable
 ) : Renderer.CanvasRenderer(
     surfaceHolder,
-    currentUserStyleRepository,
+    userStyleRepo,
     watchState,
     CanvasType.HARDWARE,
     16L
@@ -43,7 +49,7 @@ class MyRenderer(
     // Paints
     private val timePaint = Paint().apply {
         color = Color.WHITE
-        textSize = 90f // Bigger time
+        textSize = 80f // Reduced from 90f to save space
         textAlign = Paint.Align.LEFT
         isAntiAlias = true
         isFakeBoldText = true
@@ -52,7 +58,7 @@ class MyRenderer(
 
     private val datePaint = Paint().apply {
         color = Color.LTGRAY
-        textSize = 30f
+        textSize = 26f // Reduced from 30f
         textAlign = Paint.Align.LEFT
         isAntiAlias = true
         setShadowLayer(3f, 1f, 1f, Color.BLACK)
@@ -60,14 +66,14 @@ class MyRenderer(
     
     private val dataLabelPaint = Paint().apply {
         color = Color.LTGRAY
-        textSize = 24f
+        textSize = 22f // Reduced from 24f
         textAlign = Paint.Align.LEFT
         isAntiAlias = true
     }
 
     private val dataValuePaint = Paint().apply {
         color = Color.WHITE
-        textSize = 34f
+        textSize = 28f // Reduced from 34f to prevent cutoff
         textAlign = Paint.Align.LEFT
         isAntiAlias = true
         isFakeBoldText = true
@@ -79,19 +85,33 @@ class MyRenderer(
     private var lastImageTimestamp: Long = 0
     private val prefs: SharedPreferences = context.getSharedPreferences("watch_face_prefs", Context.MODE_PRIVATE)
 
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "total_value" || key == "daily_pnl" || key == "open_positions" || key == "image_timestamp") {
+            Log.d(TAG, "SharedPrefs changed: $key -> Triggering invalidate()")
+            updateData()
+            invalidate()
+        }
+    }
+
     init {
         Log.d(TAG, "MyRenderer initialized")
         walletIcon = context.getDrawable(R.drawable.ic_wallet)
         chartIcon = context.getDrawable(R.drawable.ic_trending_up)
         listIcon = context.getDrawable(R.drawable.ic_list)
         
-        // Tint icons
         walletIcon?.setTint(Color.CYAN)
         chartIcon?.setTint(Color.GREEN)
         listIcon?.setTint(Color.YELLOW)
         
+        prefs.registerOnSharedPreferenceChangeListener(prefsListener)
+
         updateData()
         loadBackground()
+    }
+    
+    override fun onDestroy() {
+        prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
+        super.onDestroy()
     }
     
     private fun updateData() {
@@ -104,8 +124,6 @@ class MyRenderer(
             lastImageTimestamp = newImageTimestamp
             loadBackground()
         }
-        
-        Log.d(TAG, "Data updated: Val=$totalValue, PnL=$dailyPnl, Pos=$openPositions")
     }
 
     private fun loadBackground() {
@@ -113,8 +131,7 @@ class MyRenderer(
         if (file.exists()) {
             try {
                 backgroundBitmap = BitmapFactory.decodeFile(file.absolutePath)
-                scaledBackground = null // Reset scaled version
-                Log.d(TAG, "Background loaded from file")
+                scaledBackground = null
             } catch (e: Exception) {
                 Log.e(TAG, "Error loading background", e)
             }
@@ -127,26 +144,35 @@ class MyRenderer(
         
         val isAmbient = renderParameters.drawMode == androidx.wear.watchface.DrawMode.AMBIENT
 
-        // --- BACKGROUND ---
+        val userStyle = userStyleRepo.userStyle.value
+        val layoutOption = userStyle[androidx.wear.watchface.style.UserStyleSetting.Id(MyWatchFaceService.LAYOUT_STYLE_ID)] as? androidx.wear.watchface.style.UserStyleSetting.ListUserStyleSetting.ListOption
+        val colorOption = userStyle[androidx.wear.watchface.style.UserStyleSetting.Id(MyWatchFaceService.COLOR_STYLE_ID)] as? androidx.wear.watchface.style.UserStyleSetting.ListUserStyleSetting.ListOption
+
+        val isDashboardMode = layoutOption?.id?.toString() != "custom"
+        
+        val accentColor = when(colorOption?.id?.toString()) {
+            "green" -> Color.GREEN
+            "red" -> Color.RED
+            "gold" -> Color.rgb(255, 215, 0)
+            "white" -> Color.WHITE
+            else -> Color.CYAN
+        }
+
         if (!isAmbient && backgroundBitmap != null) {
             if (scaledBackground == null || scaledBackground?.width != bounds.width()) {
                 scaledBackground = Bitmap.createScaledBitmap(backgroundBitmap!!, bounds.width(), bounds.height(), true)
             }
             canvas.drawBitmap(scaledBackground!!, 0f, 0f, null)
-             // Dark overlay for better readability
             canvas.drawColor(Color.parseColor("#66000000"))
         } else {
-            // Black background for Ambient or if no image
             canvas.drawColor(Color.BLACK)
         }
 
-        // --- CLOCK SETUP ---
-        // Ambient: Center, Thinner. Interactive: Left, Bold.
         if (isAmbient) {
             timePaint.textAlign = Paint.Align.CENTER
             timePaint.textSize = 80f
             timePaint.isFakeBoldText = false
-            timePaint.isAntiAlias = false // Save battery
+            timePaint.isAntiAlias = false 
             
             val centerX = bounds.centerX().toFloat()
             val centerY = bounds.centerY().toFloat()
@@ -154,20 +180,18 @@ class MyRenderer(
             val timeText = zonedDateTime.format(DateTimeFormatter.ofPattern("HH:mm"))
             canvas.drawText(timeText, centerX, centerY + 20f, timePaint)
             
-            // Restore paint for next frame if needed (though we set it every frame usually)
             timePaint.isAntiAlias = true
             timePaint.isFakeBoldText = true
             timePaint.textAlign = Paint.Align.LEFT
-            timePaint.textSize = 90f
-            return // Stop here for Ambient
+            timePaint.textSize = 80f 
+            return 
         }
 
-        // --- INTERACTIVE MODE ---
         val centerX = bounds.centerX().toFloat()
         val centerY = bounds.centerY().toFloat()
 
-        // LEFT SIDE: Clock
-        val leftMargin = width * 0.15f
+        // LEFT SIDE: Clock (Common)
+        val leftMargin = width * 0.1f // Moved left from 0.12f
         val clockY = centerY - 20f
 
         val timeText = zonedDateTime.format(DateTimeFormatter.ofPattern("HH:mm"))
@@ -176,58 +200,73 @@ class MyRenderer(
         val dateText = zonedDateTime.format(DateTimeFormatter.ofPattern("EEE, dd MMM"))
         canvas.drawText(dateText, leftMargin + 5f, clockY + 50f, datePaint)
 
-        // RIGHT SIDE: Data Dashboard
-        val rightStart = width * 0.55f
-        val iconSize = 40
-        var currentY = centerY - 80f // Start a bit higher
+        if (isDashboardMode) {
+            // --- DASHBOARD LAYOUT ---
+            
+            val rightStart = width * 0.53f // Moved back to 0.53f (balanced)
+            val iconSize = 35 // Slightly smaller icons too (was 40)
+            var currentY = centerY - 80f 
 
-        // 1. Total Value
-        walletIcon?.setBounds(
-            rightStart.toInt(), 
-            (currentY - iconSize/2).toInt(), 
-            (rightStart + iconSize).toInt(), 
-            (currentY + iconSize/2).toInt()
-        )
-        walletIcon?.draw(canvas)
-        
-        canvas.drawText("Portfolio", rightStart + iconSize + 15f, currentY - 10f, dataLabelPaint)
-        canvas.drawText("$${totalValue}", rightStart + iconSize + 15f, currentY + 20f, dataValuePaint)
+            // 1. Total Value
+            walletIcon?.setTint(accentColor)
+            walletIcon?.setBounds(
+                rightStart.toInt(), 
+                (currentY - iconSize/2).toInt(), 
+                (rightStart + iconSize).toInt(), 
+                (currentY + iconSize/2).toInt()
+            )
+            walletIcon?.draw(canvas)
+            
+            canvas.drawText("Portfolio", rightStart + iconSize + 15f, currentY - 10f, dataLabelPaint)
+            canvas.drawText("$${totalValue}", rightStart + iconSize + 15f, currentY + 20f, dataValuePaint)
 
-        // 2. Daily PnL
-        currentY += 70f
-        chartIcon?.setBounds(
-            rightStart.toInt(), 
-            (currentY - iconSize/2).toInt(), 
-            (rightStart + iconSize).toInt(), 
-            (currentY + iconSize/2).toInt()
-        )
-        chartIcon?.draw(canvas)
-        
-        // Color PnL
-        val pnlVal = dailyPnl.replace(",", ".").toDoubleOrNull() ?: 0.0
-        dataValuePaint.color = if (pnlVal >= 0) Color.GREEN else Color.RED
-        
-        canvas.drawText("Daily PnL", rightStart + iconSize + 15f, currentY - 10f, dataLabelPaint)
-        canvas.drawText("${if(pnlVal>=0) "+" else ""}$dailyPnl", rightStart + iconSize + 15f, currentY + 20f, dataValuePaint)
-        
-        // Reset color
-        dataValuePaint.color = Color.WHITE
+            // 2. Daily PnL
+            currentY += 70f
+            chartIcon?.setTint(if (dailyPnl.startsWith("-")) Color.RED else Color.GREEN) // PnL logic overrides style
+            chartIcon?.setBounds(
+                rightStart.toInt(), 
+                (currentY - iconSize/2).toInt(), 
+                (rightStart + iconSize).toInt(), 
+                (currentY + iconSize/2).toInt()
+            )
+            chartIcon?.draw(canvas)
+            
+            // Color PnL Text
+            val pnlVal = dailyPnl.replace(",", ".").toDoubleOrNull() ?: 0.0
+            dataValuePaint.color = if (pnlVal >= 0) Color.GREEN else Color.RED
+            
+            canvas.drawText("Daily PnL", rightStart + iconSize + 15f, currentY - 10f, dataLabelPaint)
+            canvas.drawText("${if(pnlVal>=0) "+" else ""}$dailyPnl", rightStart + iconSize + 15f, currentY + 20f, dataValuePaint)
+            
+            // Reset color
+            dataValuePaint.color = Color.WHITE
 
-        // 3. Open Positions
-        currentY += 70f
-        listIcon?.setBounds(
-            rightStart.toInt(), 
-            (currentY - iconSize/2).toInt(), 
-            (rightStart + iconSize).toInt(), 
-            (currentY + iconSize/2).toInt()
-        )
-        listIcon?.draw(canvas)
-        
-        canvas.drawText("Positions", rightStart + iconSize + 15f, currentY - 10f, dataLabelPaint)
-        canvas.drawText(openPositions, rightStart + iconSize + 15f, currentY + 20f, dataValuePaint)
+            // 3. Open Positions
+            currentY += 70f
+            listIcon?.setTint(accentColor)
+            listIcon?.setBounds(
+                rightStart.toInt(), 
+                (currentY - iconSize/2).toInt(), 
+                (rightStart + iconSize).toInt(), 
+                (currentY + iconSize/2).toInt()
+            )
+            listIcon?.draw(canvas)
+            
+            canvas.drawText("Positions", rightStart + iconSize + 15f, currentY - 10f, dataLabelPaint)
+            canvas.drawText(openPositions, rightStart + iconSize + 15f, currentY + 20f, dataValuePaint)
 
-        // Reload data periodically
-        updateData()
+            // Reload data periodically
+            updateData()
+            
+        } else {
+            // --- CUSTOM COMPLICATIONS LAYOUT ---
+            // Draw complications
+            for ((_, complication) in complicationSlotsManager.complicationSlots) {
+                if (complication.enabled) {
+                    complication.render(canvas, zonedDateTime, renderParameters)
+                }
+            }
+        }
     }
 
     override fun renderHighlightLayer(canvas: Canvas, bounds: Rect, zonedDateTime: ZonedDateTime) {

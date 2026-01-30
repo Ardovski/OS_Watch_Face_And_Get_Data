@@ -1,3 +1,15 @@
 <resources>
     <string name="app_name">My Custom Watch Face</string>
+    <string name="title_activity_config">Düzenle</string>
+    <string name="style_layout_title">Görünüm</string>
+    <string name="style_layout_desc">Saat kadranı düzeni</string>
+    <string name="style_layout_dashboard">Dashboard</string>
+    <string name="style_layout_custom">Araçlar</string>
+    
+    <string name="style_color_title">Renk</string>
+    <string name="style_color_desc">Vurgu rengi</string>
+    <string name="color_cyan">Camgöbeği</string>
+    <string name="color_green">Yeşil</string>
+    <string name="color_red">Kırmızı</string>
+    <string name="color_gold">Altın</string>
 </resources>

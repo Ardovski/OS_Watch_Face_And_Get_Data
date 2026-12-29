@@ -37,3 +37,8 @@ ios/build
 WatchFace/app/build
 WatchFace/.gradle
 WatchFace/local.properties
+
+# Android SDK ve derleme ciktilari
+AndroidSdk/
+WatchFace/build/
+*.android.bundle
